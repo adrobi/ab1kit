@@ -5,7 +5,10 @@ chromatograms (`.ab1` files) — a free, offline alternative to FinchTV / Chroma
 for everyday molecular biology lab work. English/Russian interface.
 
 ![viewer](docs/screenshots/viewer.png)
-![construct check](docs/screenshots/construct.png)
+Use the sidebar to switch between the construct check and read viewer. Select a
+read to open it, or collapse the sidebar to give the traces more space. The
+RU/EN switch changes the interface language immediately, including open
+results tables. Use the adjacent button to switch between light and dark themes.
 
 ## Features
 
@@ -172,6 +175,5 @@ Example chromatograms in `examples/` come from the
 
 ## Status
 
-v1.1.0 — adds clone verification, a command-line interface, a refreshed UI
-and more accurate peak analysis on top of the 1.0 viewer, editing, batch mode,
-alignment, SNP calling and expected-SNP verification. See [CHANGELOG.md](CHANGELOG.md).
+Version 1.2.0 introduces the project sidebar and live language switching.
+See [CHANGELOG.md](CHANGELOG.md) for the release notes.

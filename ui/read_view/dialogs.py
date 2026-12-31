@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from chrom_core import trim_window
 from i18n import tr
+from ui import localization as loc
 
 
 class SearchDialog(QDialog):
@@ -31,8 +32,8 @@ class SearchDialog(QDialog):
         layout = QVBoxLayout(self)
         self.edit = QLineEdit()
         self.edit.setPlaceholderText(tr("search.pattern"))
-        self.reverse_box = QCheckBox(tr("search.reverse"))
-        button = QPushButton(tr("search.button"))
+        self.reverse_box = loc.bind(QCheckBox(), "search.reverse")
+        button = loc.bind(QPushButton(), "search.button")
         button.setDefault(True)
         button.clicked.connect(self.accept)
         layout.addWidget(self.edit)
@@ -54,7 +55,7 @@ class TrimDialog(QDialog):
 
     def __init__(self, quality_fn, window: int, min_q: int, total: int, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(tr("trim.title"))
+        loc.bind(self, "trim.title", "windowTitle")
         self.quality_fn = quality_fn
         self.total = total
         self._region = (0, total)
@@ -67,17 +68,17 @@ class TrimDialog(QDialog):
         self.minq_spin = QSpinBox()
         self.minq_spin.setRange(0, 60)
         self.minq_spin.setValue(min_q)
-        form.addRow(QLabel(tr("trim.window")), self.window_spin)
-        form.addRow(QLabel(tr("trim.minq")), self.minq_spin)
+        form.addRow(loc.bind(QLabel(), "trim.window"), self.window_spin)
+        form.addRow(loc.bind(QLabel(), "trim.minq"), self.minq_spin)
         layout.addLayout(form)
         self.preview = QLabel()
         layout.addWidget(self.preview)
         buttons = QWidget()
         row = QVBoxLayout(buttons)
-        apply_button = QPushButton(tr("trim.apply"))
+        apply_button = loc.bind(QPushButton(), "trim.apply")
         apply_button.setDefault(True)
         apply_button.clicked.connect(self._apply)
-        close_button = QPushButton(tr("dialog.close"))
+        close_button = loc.bind(QPushButton(), "dialog.close")
         close_button.clicked.connect(self.close)
         row.addWidget(apply_button)
         row.addWidget(close_button)
@@ -86,6 +87,9 @@ class TrimDialog(QDialog):
         self.window_spin.valueChanged.connect(self._recompute)
         self.minq_spin.valueChanged.connect(self._recompute)
         self._recompute()
+
+    def retranslate(self) -> None:
+        self._set_region(*self._region)
 
     def window_value(self) -> int:
         return self.window_spin.value()
@@ -130,13 +134,13 @@ def ask_reference_text(parent: QWidget) -> str | None:
         if path:
             edit.setPlainText(Path(path).read_text(encoding="utf-8", errors="replace"))
 
-    file_button = QPushButton(tr("analysis.ref.from_file"))
+    file_button = loc.bind(QPushButton(), "analysis.ref.from_file")
     file_button.clicked.connect(from_file)
     layout.addWidget(file_button)
 
     ok = QPushButton("OK")
     ok.clicked.connect(dialog.accept)
-    cancel = QPushButton(tr("dialog.close"))
+    cancel = loc.bind(QPushButton(), "dialog.close")
     cancel.clicked.connect(dialog.reject)
     row = QWidget()
     row_layout = QHBoxLayout(row)

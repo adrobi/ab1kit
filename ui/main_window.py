@@ -6,33 +6,38 @@ The single-read viewer lives in ``ui.read_view``, the construct check in
 from __future__ import annotations
 
 import sys
-from importlib.metadata import PackageNotFoundError, version as pkg_version
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
+    QHBoxLayout,
+    QLabel,
     QMainWindow,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QTabWidget,
+    QToolButton,
+    QWidget,
 )
 
 from chrom_core.config import AppConfig, load_config, save_config
 from i18n import set_language, tr
+from ui import localization as loc
+from ui import __version__ as VERSION
 from ui import status
 from ui.construct.workspace import PROJECT_SUFFIX, ConstructWorkspace
+from ui.navigator import Navigator
+from ui.window_frame import TitleMenu, install_grips
+from ui.construct.session_files import path_key
 from ui.read_view import ReadView
 from ui.status import bind_icon
 from ui.tasks import Task, run_task
 from ui.theme import app_icon, app_qss
-
-try:
-    VERSION = pkg_version("ab1kit")
-except PackageNotFoundError:  # running from source without install
-    VERSION = "dev"
 
 
 def _delegate(name: str) -> property:
@@ -69,20 +74,41 @@ class MainWindow(QMainWindow):
         # windows, e.g. in tests, carry the icon too.
         QApplication.instance().setWindowIcon(app_icon())
         self.setWindowTitle("ab1kit")
-        self.resize(1200, 780)
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1280, screen.width() - 32), min(800, screen.height() - 32))
+        self._build_header()
         self.read_view = ReadView(self.config, self._start_task)
         self.workspace = ConstructWorkspace(self.config, self._start_task)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.workspace, tr("tab.construct"))
         self.tabs.addTab(self.read_view, tr("tab.read"))
-        self.setCentralWidget(self.tabs)
+        self.tabs.tabBar().hide()
+        self.nav = Navigator(self.tabs)
+        shell = QWidget()
+        shell.setObjectName("shell")
+        body = QHBoxLayout(shell)
+        body.setContentsMargins(0, 1, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self.nav)
+        body.addWidget(self.tabs, 1)
+        self.setCentralWidget(shell)
+        self.nav.open_requested.connect(self._navigate_read)
+        self.nav.open_button.clicked.connect(self.read_view.open_dialog)
+        self.workspace.navigation_changed.connect(self._sync_navigation)
+        self.workspace.empty_state.open_project.clicked.connect(self._project_open)
+        self.workspace.empty_state.open_read.clicked.connect(self.read_view.open_dialog)
+        self.statusBar().setSizeGripEnabled(False)
+        install_grips(self)
         self.tabs.currentChanged.connect(
             lambda _i: self.read_view.set_active(self.tabs.currentWidget() is self.read_view))
         self.read_view.file_opened.connect(self._push_recent)
         self.read_view.file_opened.connect(lambda _p: self.tabs.setCurrentWidget(self.read_view))
         self.read_view.status_message.connect(self.statusBar().showMessage)
         self.read_view.title_changed.connect(self.setWindowTitle)
+        self.read_view.title_changed.connect(self._show_filename)
+        self.tabs.currentChanged.connect(lambda _: self._show_filename(self.windowTitle()))
         self.read_view.read_edited.connect(self._read_edited)
         self.workspace.status_message.connect(self.statusBar().showMessage)
         self.workspace.open_read.connect(self._open_read)
@@ -93,6 +119,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(tr("status.ready"))
         self._build_task_status()
         self._fill_recent_menu()
+        self._sync_navigation()
         self.read_view.set_active(self.tabs.currentWidget() is self.read_view)
 
     # ------------------------------------------------------------------ tasks
@@ -102,7 +129,7 @@ class MainWindow(QMainWindow):
         self.task_progress = QProgressBar()
         self.task_progress.setMaximumWidth(180)
         self.task_progress.setFormat(tr("task.running"))
-        self.task_cancel_button = QPushButton(tr("task.cancel"))
+        self.task_cancel_button = loc.bind(QPushButton(), "task.cancel")
         self.task_cancel_button.clicked.connect(self._cancel_tasks)
         for widget in (self.task_progress, self.task_cancel_button):
             self.statusBar().addPermanentWidget(widget)
@@ -158,32 +185,82 @@ class MainWindow(QMainWindow):
         return task
 
     # ------------------------------------------------------------------ menus
+    def _build_header(self) -> None:
+        self.title_menu = bar = TitleMenu(self)
+        self.setMenuBar(bar)
+        brand = QWidget(bar)
+        row = QHBoxLayout(brand)
+        row.setContentsMargins(12, 4, 10, 4)
+        logo = QLabel()
+        logo.setPixmap(app_icon().pixmap(25))
+        row.addWidget(logo)
+        name = QLabel("ab1kit")
+        name.setObjectName("brand")
+        row.addWidget(name)
+        bar.setCornerWidget(brand, Qt.Corner.TopLeftCorner)
+        options = QWidget(bar)
+        row = QHBoxLayout(options)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self.language = QComboBox()
+        self.language.setObjectName("languagePicker")
+        self.language.addItems(["RU", "EN"])
+        self.language.setAccessibleName(tr("menu.view.language").replace("&", ""))
+        self.language.setCurrentText(self.config.language.upper())
+        self.language.activated.connect(lambda _: self._switch_language(self.language.currentText().lower()))
+        row.addWidget(self.language)
+        self.theme_button = QToolButton()
+        self.theme_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.theme_button.clicked.connect(lambda: self.dark_action.toggle())
+        row.addWidget(self.theme_button)
+        row.addSpacing(6)
+        bar.add_controls(row)
+        bar.setCornerWidget(options, Qt.Corner.TopRightCorner)
+        self.filename = QLabel()
+        self.filename.setObjectName("filename")
+        self.statusBar().addPermanentWidget(self.filename)
+
+    def _show_filename(self, title: str) -> None:
+        text = title.removeprefix("ab1kit — ") if self.tabs.currentWidget() is self.read_view else ""
+        self.filename.setToolTip(text)
+        self.filename.setText(self.filename.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, 220))
+
+    def _sync_navigation(self) -> None:
+        self.nav.set_files(self.workspace.read_paths(), self.config.recent_files, self.read_view.current_path())
+
+    def _navigate_read(self, path: str) -> None:
+        current = self.read_view.current_path()
+        if current and path_key(current) == path_key(path):
+            self.tabs.setCurrentWidget(self.read_view)
+        else:
+            self.open_path(path)
+
     def _build_menus(self) -> None:
-        file_menu = self.menuBar().addMenu(tr("menu.file"))
+        file_menu = loc.menu(self.menuBar(), "menu.file")
         self._file_menu = file_menu
-        open_action = QAction(tr("menu.file.open"), self)
+        open_action = loc.action("menu.file.open", self)
         bind_icon(open_action, "folder-open")
         open_action.setShortcut("Ctrl+O")
         open_action.triggered.connect(lambda: self._in_read_tab(self.read_view.open_dialog))
         file_menu.addAction(open_action)
-        open_folder = QAction(tr("menu.file.open_folder"), self)
+        open_folder = loc.action("menu.file.open_folder", self)
         open_folder.setShortcut("Ctrl+Shift+O")
         open_folder.triggered.connect(
             lambda: self._in_read_tab(self.read_view.open_folder_dialog))
         file_menu.addAction(open_folder)
-        self.recent_menu = file_menu.addMenu(tr("menu.file.recent"))
+        self.recent_menu = loc.menu(file_menu, "menu.file.recent")
         self.read_view.add_file_actions(file_menu)
         file_menu.addSeparator()
-        exit_action = QAction(tr("menu.file.exit"), self)
+        exit_action = loc.action("menu.file.exit", self)
         exit_action.setShortcut("Ctrl+Q")
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
 
-        self._build_project_menu(self.menuBar().addMenu(tr("menu.project")))
-        self.read_view.add_edit_menu(self.menuBar().addMenu(tr("menu.edit")))
+        self._build_project_menu(loc.menu(self.menuBar(), "menu.project"))
+        self.read_view.add_edit_menu(loc.menu(self.menuBar(), "menu.edit"))
 
-        view_menu = self.menuBar().addMenu(tr("menu.view"))
-        self.dark_action = QAction(tr("menu.view.dark_theme"), self)
+        view_menu = loc.menu(self.menuBar(), "menu.view")
+        self.dark_action = loc.action("menu.view.dark_theme", self)
         bind_icon(self.dark_action, "moon")
         self.dark_action.setCheckable(True)
         self.dark_action.setChecked(self.config.theme == "dark")
@@ -192,7 +269,7 @@ class MainWindow(QMainWindow):
         )
         view_menu.addAction(self.dark_action)
         self.read_view.add_view_actions(view_menu)
-        lang_menu = view_menu.addMenu(tr("menu.view.language"))
+        lang_menu = loc.menu(view_menu, "menu.view.language")
         self._lang_actions = {}
         for code, label in (("ru", tr("lang.ru")), ("en", tr("lang.en"))):
             action = QAction(label, self)
@@ -202,10 +279,10 @@ class MainWindow(QMainWindow):
             lang_menu.addAction(action)
             self._lang_actions[code] = action
 
-        self.read_view.add_analysis_menu(self.menuBar().addMenu(tr("menu.analysis")))
+        self.read_view.add_analysis_menu(loc.menu(self.menuBar(), "menu.analysis"))
 
-        help_menu = self.menuBar().addMenu(tr("menu.help"))
-        about_action = QAction(tr("menu.help.about"), self)
+        help_menu = loc.menu(self.menuBar(), "menu.help")
+        about_action = loc.action("menu.help.about", self)
         about_action.triggered.connect(
             lambda: QMessageBox.about(self, "ab1kit", tr("about.text", version=VERSION))
         )
@@ -224,7 +301,7 @@ class MainWindow(QMainWindow):
             if key is None:
                 menu.addSeparator()
                 continue
-            action = QAction(tr(key), self)
+            action = loc.action(key, self)
             if shortcut:
                 action.setShortcut(shortcut)
             action.triggered.connect(slot)
@@ -287,18 +364,40 @@ class MainWindow(QMainWindow):
             self.workspace.read_edited(path)
 
     def _switch_language(self, code: str) -> None:
-        self.config.language = code
-        save_config(self.config)
+        self.language.setCurrentText(code.upper())
         for other, action in self._lang_actions.items():
             action.setChecked(other == code)
-        QMessageBox.information(self, tr("menu.view.language"), tr("lang.restart"))
+        if code == self.config.language:
+            return
+        self.config.language = code
+        set_language(code)
+        save_config(self.config)
+        loc.retranslate(self)
+        self.language.setAccessibleName(tr("menu.view.language").replace("&", ""))
+        self.theme_button.setText(tr("window.light" if self.config.theme == "dark" else "window.dark"))
+        self.title_menu.refresh()
+        self.task_progress.setFormat(tr("task.running"))
+        self.tabs.setTabText(0, tr("tab.construct"))
+        self.tabs.setTabText(1, tr("tab.read"))
+        self.nav.retranslate(self.tabs)
+        self.workspace.retranslate()
+        self.read_view.retranslate()
+        self.statusBar().showMessage(tr("status.ready") if not self._active_tasks else "")
 
     def set_theme(self, name: str) -> None:
         self.config.theme = name
         status.set_theme(name)
+        dark = name == "dark"
+        self.dark_action.blockSignals(True)
+        self.dark_action.setChecked(dark)
+        self.dark_action.blockSignals(False)
+        self.theme_button.setIcon(status.icon("sun" if dark else "moon"))
+        self.theme_button.setText(tr("window.light" if dark else "window.dark"))
+        self.title_menu.refresh()
         self.read_view.apply_theme(name)
         self.workspace.set_theme(name)
-        QApplication.instance().setStyleSheet(app_qss(name == "dark"))
+        QApplication.instance().setStyleSheet(app_qss(dark))
+        self.nav.refresh_icons()
         save_config(self.config)
 
     # ----------------------------------------------------------- recent, drops
@@ -317,6 +416,7 @@ class MainWindow(QMainWindow):
         recent = [p for p in self.config.recent_files if p != path]
         recent.insert(0, path)
         self.config.recent_files = recent[:10]
+        self._sync_navigation()
         save_config(self.config)
         self._fill_recent_menu()
 

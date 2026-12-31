@@ -5,10 +5,12 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHeaderView, QTableWidget, QTableWidgetItem
 
+from i18n import tr
 from ui.status import current_theme, status_color, status_text_color
 
 
 STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
+TRANSLATION_ROLE = Qt.ItemDataRole.UserRole + 2
 TOOLTIP_MIN_CHARS = 40
 
 
@@ -50,3 +52,20 @@ def repaint_statuses(table: QTableWidget) -> None:
             verdict = item.data(STATUS_ROLE) if item is not None else None
             if verdict:
                 paint_status(item, verdict)
+
+
+def translate_cells(table, columns):
+    """Update labels on existing items, keeping row selection and sorted order."""
+    sorting = table.isSortingEnabled()
+    table.setSortingEnabled(False)
+    try:
+        for row in range(table.rowCount()):
+            for col in columns:
+                item = table.item(row, col)
+                if item is not None and (label := item.data(TRANSLATION_ROLE)):
+                    key, args, suffix = label
+                    item.setText(tr(key, **args) + suffix)
+                    item.setToolTip("")
+                    set_full_text_tooltip(item)
+    finally:
+        table.setSortingEnabled(sorting)

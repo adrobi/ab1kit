@@ -16,6 +16,7 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QMessageBox,
     QScrollArea,
@@ -56,6 +57,7 @@ from ui.construct.summary_bar import SummaryBar
 
 
 class ConstructWorkspace(QWidget):
+    navigation_changed = Signal()
     open_read = Signal(Path)
     status_message = Signal(str, int)
 
@@ -72,6 +74,7 @@ class ConstructWorkspace(QWidget):
         self._pattern = config.group_pattern
         self._reports: list[CloneReport] = []
         self._shown_construct: Construct | None = None
+        self._shown_region: Region | None = None
         self._task = None
         self._generation = 0
         self._loading = False
@@ -95,11 +98,14 @@ class ConstructWorkspace(QWidget):
         splitter.setStretchFactor(1, 3)
         main = QWidget()
         box = QVBoxLayout(main)
-        box.setContentsMargins(0, 0, 0, 0)
+        box.setContentsMargins(6, 6, 6, 4)
         box.setSpacing(2)
-        top = QHBoxLayout()
-        top.addWidget(self.summary, 1)
-        top.addWidget(self.controls.data_buttons)
+        top = QFormLayout()
+        top.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        actions.addWidget(self.controls.data_buttons)
+        top.addRow(self.summary, actions)
         box.addLayout(top)
         box.addWidget(self.controls)
         box.addWidget(splitter, 1)
@@ -160,7 +166,7 @@ class ConstructWorkspace(QWidget):
 
     def contains_read(self, path: Path | str) -> bool:
         key = path_key(path)
-        return any(path_key(p) == key for p in self._all_paths())
+        return any(path_key(p) == key for p in self.read_paths())
 
     # -------------------------------------------------------------- changes
     def set_construct(self, path: Path | str) -> bool:
@@ -183,7 +189,7 @@ class ConstructWorkspace(QWidget):
         return True
 
     def add_reads(self, paths: Iterable[Path | str]) -> int:
-        known = {path_key(p) for p in self._all_paths()}
+        known = {path_key(p) for p in self.read_paths()}
         new = [p for p in ab1_files(paths) if path_key(p) not in known]
         if not new:
             self.status_message.emit(tr("workspace.no_new_reads"), 5000)
@@ -369,6 +375,16 @@ class ConstructWorkspace(QWidget):
             event.acceptProposedAction()
             self.handle_drop(paths)
 
+    def retranslate(self) -> None:
+        self.empty_state.open_project.setText(tr("menu.project.open").replace("&", ""))
+        self.controls.update_locale()
+        self._refresh_zones()
+        if self._shown_construct is not None:
+            self.summary.set_data(self._shown_construct, self._shown_region, self._reports)
+        self.matrix.setToolTip(tr("matrix.hint"))
+        self.matrix.update()
+        self.detail.retranslate()
+
     def set_theme(self, name: str) -> None:
         self.summary.set_theme(name)
         self.matrix.set_theme(name)
@@ -415,7 +431,7 @@ class ConstructWorkspace(QWidget):
 
     def _show(self, reports: list[CloneReport], construct: Construct,
               region: Region | None) -> None:
-        self._reports, self._shown_construct = reports, construct
+        self._reports, self._shown_construct, self._shown_region = reports, construct, region
         self.summary.set_data(construct, region, reports)
         self.matrix.set_data(construct, region, reports)
         self.matrix.set_filter(self.summary.shown_verdicts())
@@ -467,8 +483,9 @@ class ConstructWorkspace(QWidget):
         empty.reads_zone.set_done(tr("workspace.reads_loaded", n=n) if n else "")
         ready = self._base is not None and n > 0
         self._pages.setCurrentWidget(self._main_page if ready else self.empty_state)
+        self.navigation_changed.emit()
 
-    def _all_paths(self) -> list[Path]:
+    def read_paths(self) -> list[Path]:
         return [r.path for r in self._grouping.reads] + list(self._grouping.unassigned)
 
     def _start_dir(self) -> str:

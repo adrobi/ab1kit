@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QMarginsF, QSizeF, Qt, QUrl, Signal
+from PySide6.QtCore import QMarginsF, QSize, QSizeF, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QPageSize, QPainter, QPdfWriter
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,6 +36,7 @@ from chrom_core.snps import call_snps
 from chrom_core.verify import parse_expected, verify_expected, verdicts_csv, verdicts_xlsx
 from chrom_core.seqops import find_matches
 from i18n import tr
+from ui import localization as loc
 from ui import status
 from ui.chrom_view import ChromatogramWidget
 from ui.minimap import MiniMap
@@ -45,7 +46,7 @@ from ui.read_view.batch_dock import BatchDock
 from ui.read_view.dialogs import SearchDialog, TrimDialog, ask_reference_text
 from ui.read_view.verify_dock import VerifyDock
 from ui.status import bind_icon, quality_bucket
-from ui.tables import repaint_statuses
+from ui.tables import repaint_statuses, translate_cells
 from ui.theme import image_rule, theme as palette, tick_image
 
 
@@ -67,6 +68,7 @@ class ReadView(QMainWindow):
         self.config = config
         self._start_task = start_task
         self._path: Path | None = None
+        self._pending_session = False
         self._active = True    # False while the shell shows another tab
         self.read_model: EditableRead | None = None
         self.trim_dialog: TrimDialog | None = None
@@ -90,11 +92,11 @@ class ReadView(QMainWindow):
         layout.addWidget(self.scrollbar)
         self.setCentralWidget(central)
 
-        self.undo_action = QAction(tr("menu.edit.undo"), self)
+        self.undo_action = loc.action("menu.edit.undo", self)
         self.undo_action.setShortcut("Ctrl+Z")
         self.undo_action.triggered.connect(self.undo_read)
         self.undo_action.setEnabled(False)
-        self.redo_action = QAction(tr("menu.edit.redo"), self)
+        self.redo_action = loc.action("menu.edit.redo", self)
         self.redo_action.setShortcut("Ctrl+Y")
         self.redo_action.triggered.connect(self.redo_read)
         self.redo_action.setEnabled(False)
@@ -109,25 +111,26 @@ class ReadView(QMainWindow):
 
     # ------------------------------------------------------------------ setup
     def _build_toolbar(self) -> None:
-        bar = QToolBar()
+        self.toolbar = bar = QToolBar()
+        bar.setIconSize(QSize(17, 17))
         bar.setMovable(False)
         bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(bar)
 
-        def add(text: str, icon_name: str, slot, shortcut: str | None = None) -> None:
-            action = QAction(text, self)
+        def add(key: str, icon_name: str, slot, shortcut: str | None = None) -> None:
+            action = loc.action(key, self)
             bind_icon(action, icon_name)
             if shortcut:
                 action.setShortcut(shortcut)
             action.triggered.connect(slot)
             bar.addAction(action)
 
-        add(tr("tb.open"), "folder-open", self.open_dialog)
+        add("tb.open", "folder-open", self.open_dialog)
         bar.addSeparator()
-        add(tr("tb.zoom_in"), "zoom-in", self.chrom_view.zoom_in, "Ctrl++")
-        add(tr("tb.zoom_out"), "zoom-out", self.chrom_view.zoom_out, "Ctrl+-")
-        add(tr("tb.fit"), "maximize", self.chrom_view.zoom_fit)
-        add(tr("tb.reset"), "rotate-ccw", self.chrom_view.zoom_reset)
+        add("tb.zoom_in", "zoom-in", self.chrom_view.zoom_in, "Ctrl++")
+        add("tb.zoom_out", "zoom-out", self.chrom_view.zoom_out, "Ctrl+-")
+        add("tb.fit", "maximize", self.chrom_view.zoom_fit)
+        add("tb.reset", "rotate-ccw", self.chrom_view.zoom_reset)
         bar.addSeparator()
         bind_icon(self.undo_action, "undo-2")
         bind_icon(self.redo_action, "redo-2")
@@ -146,12 +149,23 @@ class ReadView(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(spacer)
         self.quality_legend = QLabel()
-        self.quality_legend.setToolTip(tr("tb.quality_legend.tip"))
+        self.quality_legend.setObjectName("qualityLegend")
+        loc.bind(self.quality_legend, "tb.quality_legend.tip", "toolTip")
         bar.addWidget(self.quality_legend)
         self._refresh_legend("light")
 
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        # Keep the channel toggles and Q legend visible beside the navigator.
+        style = Qt.ToolButtonStyle
+        compact = self.width() < 1160
+        self.toolbar.setToolButtonStyle(
+            style.ToolButtonIconOnly if compact else style.ToolButtonTextBesideIcon
+        )
+        self._refresh_legend(self.config.theme)
+
     def _build_docks(self) -> None:
-        self.info_dock = QDockWidget(tr("info.title"), self)
+        self.info_dock = loc.bind(QDockWidget(self), "info.title", "windowTitle")
         self.info_dock.setWidget(QWidget())
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.info_dock)
         self.info_dock.hide()
@@ -206,11 +220,17 @@ class ReadView(QMainWindow):
             lambda value: self.chrom_view.set_offset(float(value))
         )
 
+    def current_path(self) -> Path | None:
+        return self._path
+
     def open_path(self, path: str | Path) -> bool:
         try:
             chrom = read_ab1(path)
         except Exception as exc:  # user-facing: any parse failure becomes a dialog
             QMessageBox.critical(self, tr("err.open_failed"), f"{path}:\n{exc}")
+            return False
+        if self._pending_session and not self.autosave_session():
+            QMessageBox.warning(self, tr("err.open_failed"), tr("nav.session_error"))
             return False
         self._path = Path(path)
         model = EditableRead(chrom)
@@ -481,10 +501,18 @@ class ReadView(QMainWindow):
     def _refresh_legend(self, name: str) -> None:
         """Small colour key for the quality bars (same thresholds everywhere)."""
         colors = palette(name)
-        parts = [tr("tb.quality_legend")]
+        parts = ["Q" if self.width() < 940 else tr("tb.quality_legend")]
         for q, text in ((0, "&lt;20"), (20, "20–29"), (30, "≥30")):
             parts.append(f'<span style="color:{colors[quality_bucket(q)]}">■</span>&nbsp;{text}')
-        self.quality_legend.setText("&nbsp;&nbsp;".join(parts))
+        self.quality_legend.setText("&nbsp;".join(parts))
+
+    def retranslate(self) -> None:
+        self._refresh_legend(self.config.theme)
+        if self.trim_dialog is not None:
+            self.trim_dialog.retranslate()
+        translate_cells(self.diff_table, (1, 5))
+        translate_cells(self.verify_table, (4, 7))
+        self.chrom_view.update()
 
     def apply_theme(self, name: str) -> None:
         status.set_theme(name)
@@ -536,6 +564,7 @@ class ReadView(QMainWindow):
             self._realign()
 
     def _after_edit(self) -> None:
+        self._pending_session = True
         self.refresh_read()
         self.read_edited.emit(self._path)
 
@@ -689,15 +718,15 @@ class ReadView(QMainWindow):
         form = QFormLayout(page)
         form.setContentsMargins(8, 8, 8, 8)
 
-        def row(label: str, value) -> None:
+        def row(key: str, value) -> None:
             widget = QLabel(str(value))
             widget.setWordWrap(True)
-            form.addRow(QLabel(label), widget)
+            form.addRow(loc.bind(QLabel(), key), widget)
 
-        row(tr("info.file"), self._path)
-        row(tr("info.length"), len(chrom.seq))
-        row(tr("info.mean_q"), f"{sum(chrom.quality) / max(1, len(chrom.quality)):.1f}")
-        row(tr("info.q20"), sum(1 for q in chrom.quality if q >= 20))
+        row("info.file", self._path)
+        row("info.length", len(chrom.seq))
+        row("info.mean_q", f"{sum(chrom.quality) / max(1, len(chrom.quality)):.1f}")
+        row("info.q20", sum(1 for q in chrom.quality if q >= 20))
         meta_keys = (
             ("sample", "meta.sample"),
             ("instrument", "meta.instrument"),
@@ -710,7 +739,7 @@ class ReadView(QMainWindow):
         )
         for key, label_key in meta_keys:
             if key in chrom.metadata:
-                row(tr(label_key), chrom.metadata[key])
+                row(label_key, chrom.metadata[key])
         self.info_dock.setWidget(page)
 
     # ------------------------------------------------------- export and sessions
@@ -773,11 +802,12 @@ class ReadView(QMainWindow):
             sessions.session_path(self._path),
             {"source": self._path.name, **self.read_model.to_dict()},
         )
+        self._pending_session = False
         self._say(tr("session.saved"), 3000)
         self.read_edited.emit(self._path)
 
-    def autosave_session(self) -> None:
-        """Called by the shell on close: save the sidecar if modified, else delete a stale one."""
+    def autosave_session(self) -> bool:
+        """Save edits before closing or switching reads, including undoing all edits."""
         if self.read_model is not None and self._path is not None:
             sidecar = sessions.session_path(self._path)
             try:
@@ -788,4 +818,6 @@ class ReadView(QMainWindow):
                 elif sidecar.exists():
                     sidecar.unlink()
             except OSError:
-                pass
+                return False
+        self._pending_session = False
+        return True

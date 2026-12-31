@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from i18n import tr
-from ui.tables import configure_table, paint_status, set_full_text_tooltip
+from ui import localization as loc
+from ui.tables import TRANSLATION_ROLE, configure_table, paint_status, set_full_text_tooltip
 
 
 VERIFY_VERDICT_STATUS = {
@@ -30,27 +31,21 @@ VERIFY_VERDICT_STATUS = {
 
 class VerifyDock(QDockWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(tr("verify.title"), parent)
+        super().__init__(parent)
+        loc.bind(self, "verify.title", "windowTitle")
         self.verify_table = QTableWidget(0, 8)
-        self.verify_table.setHorizontalHeaderLabels(
-            [
-                tr("verify.col.name"),
-                tr("verify.col.pos"),
-                tr("verify.col.ref"),
-                tr("verify.col.alt"),
-                tr("verify.col.verdict"),
-                tr("verify.col.observed"),
-                tr("verify.col.q"),
-                tr("verify.col.note"),
-            ]
+        loc.headers(self.verify_table,
+            "verify.col.name", "verify.col.pos", "verify.col.ref",
+            "verify.col.alt", "verify.col.verdict", "verify.col.observed",
+            "verify.col.q", "verify.col.note",
         )
         configure_table(self.verify_table)
         self.verify_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.verify_table.setSortingEnabled(True)
         buttons = QWidget()
         row = QHBoxLayout(buttons)
-        self.csv_button = QPushButton(tr("verify.save_csv"))
-        self.xlsx_button = QPushButton(tr("verify.save_xlsx"))
+        self.csv_button = loc.bind(QPushButton(), "verify.save_csv")
+        self.xlsx_button = loc.bind(QPushButton(), "verify.save_xlsx")
         row.addWidget(self.csv_button)
         row.addWidget(self.xlsx_button)
         row.addStretch(1)
@@ -62,30 +57,39 @@ class VerifyDock(QDockWidget):
         self.setWidget(container)
 
     def fill(self, verdicts: list) -> None:
-        labels = {
-            "confirmed": tr("verify.confirmed"),
-            "heterozygous": tr("verify.heterozygous"),
-            "not_found": tr("verify.not_found"),
-            "no_data": tr("verify.no_data"),
-            "ref_mismatch": tr("verify.ref_mismatch"),
-            "low_quality": tr("verify.low_quality"),
-            "unsupported": tr("verify.unsupported"),
+        verdict_keys = {
+            "confirmed": "verify.confirmed",
+            "heterozygous": "verify.heterozygous",
+            "not_found": "verify.not_found",
+            "no_data": "verify.no_data",
+            "ref_mismatch": "verify.ref_mismatch",
+            "low_quality": "verify.low_quality",
+            "unsupported": "verify.unsupported",
         }
         self.verify_table.setSortingEnabled(False)
         self.verify_table.setRowCount(len(verdicts))
         for row, v in enumerate(verdicts):
+            labels = {}
+            if v.verdict in verdict_keys:
+                labels[4] = (verdict_keys[v.verdict], {}, "")
+            if v.note_code:
+                labels[7] = (f"verify.note.{v.note_code}", v.note_args, "")
             values = [
                 v.variant.name,
                 v.variant.position,
                 v.variant.ref,
                 v.variant.alt,
-                labels.get(v.verdict, v.verdict),
+                v.verdict,
                 v.observed,
                 v.quality if v.quality is not None else "",
-                tr(f"verify.note.{v.note_code}", **v.note_args) if v.note_code else v.note,
+                v.note,
             ]
             for col, value in enumerate(values):
                 item = QTableWidgetItem()
+                if col in labels:
+                    key, args, suffix = labels[col]
+                    value = tr(key, **args) + suffix
+                    item.setData(TRANSLATION_ROLE, labels[col])
                 item.setData(Qt.ItemDataRole.DisplayRole, value)
                 set_full_text_tooltip(item)
                 if col == 4:

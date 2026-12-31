@@ -554,6 +554,8 @@ def test_pane_status_cells_keep_one_colour_per_meaning(qapp, construct, pane_rep
     d = pane_report.differences[0]
     diffs = tuple(replace(d, status=s) for s in ("confirmed", "disputed", "low_quality"))
     pane = _pane(qapp, construct, replace(pane_report, differences=diffs))
+    # A previous window may have loaded a dark theme from the user's settings.
+    pane.set_theme("light")
     bg = [pane.table.item(r, 4).background().color() for r in range(3)]
     red = status.status_color("errors", "light")
     assert bg[0] == red
@@ -957,16 +959,26 @@ def test_grouping_dialog_pattern_preview_and_invalid_regex(qapp):
 
 
 def test_new_ui_keys_exist_in_both_languages():
-    import re as _re
-
+    import ast
     import i18n
 
     root = Path(__file__).resolve().parents[1]
-    files = [root / "ui" / "main_window.py", *sorted((root / "ui" / "construct").glob("*.py"))]
     keys = set()
-    for path in files:
-        text = path.read_text(encoding="utf-8")
-        keys |= set(_re.findall(r"""\btr\(\s*["']([a-z_.]+)["']""", text))
+    for path in (root / "ui").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = ast.unparse(node.func)
+            if name in ("tr", "DropZone", "loc.action"):
+                args = node.args[:1]
+            elif name in ("loc.bind", "loc.menu"):
+                args = node.args[1:2]
+            elif name == "loc.headers":
+                args = node.args[1:]
+            else:
+                continue
+            keys.update(arg.value for arg in args if isinstance(arg, ast.Constant))
     assert {"tab.construct", "menu.project.open", "workspace.drop_construct"} <= keys
     assert not (keys - set(i18n.RU)), keys - set(i18n.RU)
     assert not (keys - set(i18n.EN)), keys - set(i18n.EN)
@@ -1081,3 +1093,26 @@ def test_double_spin_follows_ui_language(qapp):
         assert ControlsBar().het_ratio.text() == "0,40"
     finally:
         set_language("ru")
+
+
+def test_language_switch_preserves_construct_results(qapp, window):
+    from i18n import tr
+
+    ws = _loaded(qapp, window)
+    window.show()
+    ws.matrix.clone_clicked.emit(ws.reports()[0].clone)
+    qapp.processEvents()
+    calls = _count_starts(ws)
+    views, reports = ws.detail.views(), ws.reports()
+    views[0].zoom_in()
+    zoom = views[0].zoom
+    before = ws.params()
+    for lang in ("en", "ru"):
+        window.language.setCurrentText(lang.upper())
+        window.language.activated.emit(window.language.currentIndex())
+        qapp.processEvents()
+        assert ws.controls.whole_button.text() == tr("workspace.whole")
+        assert ws.detail.table.horizontalHeaderItem(0).text() == tr("detail.col.pos")
+        assert ws.empty_state.construct_zone.text() == tr("workspace.drop_construct")
+        assert ws.detail.views() == views and views[0].zoom == zoom
+        assert ws.reports() is reports and ws.params() == before and not calls

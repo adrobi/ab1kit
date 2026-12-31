@@ -10,10 +10,11 @@ from pathlib import Path
 from PySide6.QtGui import QIcon
 
 LIGHT = {
+    "accent": "#7136d6", "edge": "#b9b4cf", "surface": "#ffffff",
     "bg": "#ffffff",
     "panel": "#f3f3f3",
     "text": "#1a1a1a",
-    "dim": "#808080",
+    "dim": "#656579",
     "grid": "#e8e8e8",
     "cursor": "#b04040",
     "highlight": "#ffe98a",
@@ -33,10 +34,11 @@ LIGHT = {
 }
 
 DARK = {
+    "accent": "#c3a4ff", "edge": "#67657d", "surface": "#242530",
     "bg": "#1e1e1e",
     "panel": "#252526",
     "text": "#d4d4d4",
-    "dim": "#8a8a8a",
+    "dim": "#b0afc4",
     "grid": "#3a3a3a",
     "cursor": "#d47070",
     "highlight": "#5a5220",
@@ -111,7 +113,7 @@ def app_qss(dark: bool) -> str:
     explicit colours so the chrome never depends on the OS light/dark mode."""
     arrow = theme("dark" if dark else "light")["text"]
     return (_read_qss(dark)
-            .replace("image: url(@TICK@);", image_rule(tick_image("#2f6fed")))
+            .replace("image: url(@TICK@);", image_rule(tick_image("#7136d6")))
             .replace("image: url(@UP@);", image_rule(tinted_icon("chevron-up", arrow, "3")))
             .replace("image: url(@DOWN@);",
                      image_rule(tinted_icon("chevron-down", arrow, "3"))))

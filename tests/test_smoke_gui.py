@@ -680,3 +680,182 @@ def test_run_opens_project_argument(qapp, monkeypatch, tmp_path):
     assert window.tabs.currentWidget() is window.workspace
     assert window.workspace.construct() is not None
     window.close()
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_navigator_compact_window(qapp, language):
+    from PySide6.QtCore import Qt
+    from chrom_core.config import AppConfig
+    from ui.main_window import MainWindow
+
+    w = MainWindow(AppConfig(language=language))
+    w.resize(1024, 640)
+    w.show()
+    qapp.processEvents()
+    assert w.width() <= 1024 and w.height() <= 640
+    assert w.windowFlags() & Qt.WindowType.FramelessWindowHint
+    assert w.nav.pages[0].isChecked() and w.workspace.empty_state.isVisible()
+    w.nav.pages[1].click()
+    qapp.processEvents()
+    assert w.read_view.isVisible()
+    assert all(box.isVisible() for box in w.read_view._channel_boxes.values())
+    assert w.read_view.quality_legend.isVisible()
+    width = w.read_view.width()
+    w.nav.toggle.click()
+    qapp.processEvents()
+    assert not w.nav.files.isVisible() and w.read_view.width() > width
+    w.theme_button.click()
+    assert w.config.theme == "dark" and w.dark_action.isChecked()
+    w.nav.pages[0].click()
+    w.nav.toggle.click()
+    assert w.workspace.isVisible() and w.nav.files.isVisible()
+    w.title_menu.buttons["maximize"].click()
+    assert w.isMaximized()
+    w.title_menu.buttons["maximize"].click()
+    assert not w.isMaximized()
+
+
+def test_navigator_keeps_read_edits_and_tracks_project(qapp, monkeypatch, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from chrom_core import sessions
+    from chrom_core.config import AppConfig
+    from ui.main_window import MainWindow
+
+    monkeypatch.setattr(sessions, "session_path", lambda p: tmp_path / (p.name + ".json"))
+    w = MainWindow(AppConfig())
+    w.show()
+    w.workspace.add_reads(AB1)
+    files = w.nav.files
+    assert files.count() == len(AB1)
+
+    def choose(i):
+        qapp.processEvents()
+        item = files.item(i)
+        QTest.mouseClick(files.viewport(), Qt.MouseButton.LeftButton, pos=files.visualItemRect(item).center())
+        assert w.read_view.current_path() == Path(item.toolTip())
+        assert w.nav.pages[1].isChecked() and files.currentRow() == i
+
+    choose(0)
+    w.apply_base_change(0, "N")
+    model = w.read_model
+    w.nav.pages[0].click()
+    choose(0)
+    assert w.read_model is model
+    choose(1)
+    choose(0)
+    assert w.read_model.seq[0] == "N"
+    w.workspace.clear()
+    assert files.count() == 2 and files.currentItem().toolTip() == str(AB1[0])
+
+
+def test_navigator_blocks_switch_when_save_fails(qapp, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from chrom_core import sessions
+    from chrom_core.config import AppConfig
+    from ui.main_window import MainWindow
+
+    w = MainWindow(AppConfig(recent_files=[str(AB1[1])]))
+    assert w.open_path(AB1[0])
+    w.apply_base_change(0, "N")
+    model = w.read_model
+
+    def fail(*args):
+        raise OSError("read-only")
+
+    errors = []
+    monkeypatch.setattr(sessions, "save_session", fail)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: errors.append(args))
+    w.nav.files.itemActivated.emit(w.nav.files.item(1))
+    assert errors and w.read_model is model and w.nav.files.currentRow() == 0
+
+
+def test_language_picker_ignores_reselection(qapp, monkeypatch):
+    from ui import main_window as shell
+
+    notices = []
+    writes = []
+    monkeypatch.setattr(shell.QMessageBox, "information", lambda _, title, text: notices.append(title))
+    window = shell.MainWindow(shell.AppConfig(language="ru"))
+    monkeypatch.setattr(shell, "save_config", lambda config: writes.append(config.language))
+    picker = window.language
+    picker.activated.emit(0)
+    window._lang_actions["ru"].trigger()
+    assert window._lang_actions["ru"].isChecked()
+    assert not notices and not writes
+
+    picker.setCurrentIndex(1)
+    picker.activated.emit(1)
+    picker.activated.emit(1)
+    assert window._lang_actions["en"].isChecked()
+    assert not notices and writes == ["en"]
+    window._lang_actions["ru"].trigger()
+    assert picker.currentText() == "RU"
+    assert not notices and writes == ["en", "ru"]
+
+
+def test_live_language_keeps_editor_and_panels(qapp, monkeypatch):
+    from i18n import language, tr
+    from ui import main_window as shell
+
+    monkeypatch.setattr(shell.QMessageBox, "information", lambda *_: pytest.fail("restart prompt"))
+    w = shell.MainWindow(shell.AppConfig())
+    w.resize(1024, 640)
+    w.show()
+    assert w.open_path(AB1[0])
+    original = list(w.read_model.seq)
+    w.apply_base_insert(1, "T")
+    view = w.read_view
+    w.chrom_view.set_offset(240)
+    view._channel_boxes["A"].setChecked(False)
+    w.nav.toggle.click()
+    w.batch_dock.show()
+    w._open_trim_dialog()
+    qapp.processEvents()
+    model, dialog = w.read_model, w.trim_dialog
+    position = w.chrom_view.offset, w.chrom_view.zoom
+    for code in ("en", "ru", "en", "ru"):
+        w._lang_actions[code].trigger()
+        qapp.processEvents()
+        assert language() == code and w.config.language == code
+        assert w.language.currentText() == code.upper()
+        assert w._file_menu.title() == tr("menu.file")
+        assert w.undo_action.text() == tr("menu.edit.undo") and w.undo_action.isEnabled()
+        assert w.batch_dock.windowTitle() == tr("batch.title") and w.batch_dock.isVisible()
+        assert w.batch_panel.table.horizontalHeaderItem(0).text() == tr("batch.col.file")
+        assert w.nav.pages[1].toolTip() == tr("tab.read")
+        assert w.trim_dialog is dialog and dialog.windowTitle() == tr("trim.title")
+        assert w.nav.toggle.isChecked() and not view._channel_boxes["A"].isChecked()
+        assert w.read_model is model and (w.chrom_view.offset, w.chrom_view.zoom) == position
+    dialog.close()
+    w.undo_read()
+    assert model.seq == original and model.can_redo
+    w.redo_read()
+    assert model.seq == original[:1] + ["T"] + original[1:]
+
+
+def test_language_switch_preserves_sorted_verdicts(qapp):
+    from i18n import tr
+    from ui.main_window import AppConfig, MainWindow
+    from PySide6.QtCore import Qt
+
+    w = MainWindow(AppConfig())
+    assert w.open_path(EXAMPLES / "3730.ab1")
+    ref = "".join(w.read_model.seq[100:400])
+    w._set_reference_seq(ref)
+    rows = ["name;pos;ref;alt"]
+    for pos in (51, 121):
+        wrong = "A" if ref[pos - 1] != "A" else "C"
+        rows.append(f"sample{pos};{pos};{wrong};T")
+    w._verify_variants("\n".join(rows) + "\n")
+    table = w.verify_table
+    table.sortItems(1, Qt.SortOrder.DescendingOrder)
+    table.setCurrentCell(0, 0)
+    selected, note = table.currentItem(), table.item(0, 7)
+    before = note.text()
+    w._switch_language("en")
+    assert table.currentItem() is selected and selected.text() == "sample121"
+    assert table.item(0, 4).text() == tr("verify.ref_mismatch")
+    assert note.text() != before
+    w._switch_language("ru")
+    assert note.text() == before

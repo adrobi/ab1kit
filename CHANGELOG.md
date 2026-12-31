@@ -4,6 +4,20 @@ All notable changes to ab1kit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is
 [SemVer](https://semver.org/).
 
+## [1.2.0] — 2026-12-31
+
+### Added
+- A collapsible sidebar for switching between clone verification and the read viewer. Open a project read directly from the list or pick a recent read when the project is empty.
+- A start screen with separate drop areas for the construct and reads, plus shortcuts to open a project or a single read.
+- A violet chromatogram icon and a compact title bar with language, theme and window controls.
+
+### Changed
+- Switch between English and Russian without restarting ab1kit. The open project, read edits, zoom and verification results stay in place.
+- The read toolbar switches to icons in narrow windows to keep the channel controls and quality legend visible.
+
+### Fixed
+- Pending edits are saved to the session file before switching reads. If saving fails, the current read stays open.
+
 ## [1.1.0] — 2026-10-30
 
 Clone verification: check a plate of clones against a construct, in the GUI or

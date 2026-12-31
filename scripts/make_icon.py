@@ -2,12 +2,7 @@
 
 Usage: python scripts/make_icon.py [--out DIR]
 
-The SVG is the source of truth (letters are vector paths, so no fonts are
-needed). The ICO holds PNG-compressed entries, assembled here without extra
-dependencies.
-
-Note: the SVG letter outlines were extracted once from Consolas Bold 22px and are
-baked in as paths; this script does not touch them.
+The SVG contains vector paths only. The ICO holds PNG-compressed entries.
 """
 
 from __future__ import annotations

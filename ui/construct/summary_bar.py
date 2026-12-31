@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 from chrom_core.clones import CloneReport, Region
 from chrom_core.reference import Construct
 from i18n import tr
+from ui import localization as loc
 from ui import status
 from ui.construct import VERDICTS
 from ui.theme import theme as palette
@@ -45,6 +46,7 @@ class SummaryBar(QWidget):
         layout.setContentsMargins(8, 4, 8, 4)
         layout.setSpacing(8)
         self._title = QLabel()
+        self._title.setMaximumWidth(170)
         self._title.setStyleSheet("font-weight: 600;")
         self._info = QLabel()
         layout.addWidget(self._title)
@@ -55,7 +57,7 @@ class SummaryBar(QWidget):
             button.setCheckable(True)
             button.setChecked(True)
             button.setFlat(True)
-            button.setToolTip(tr("construct.filter_tip"))
+            loc.bind(button, "construct.filter_tip", "toolTip")
             button.toggled.connect(lambda on, v=verdict: self._toggle(v, on))
             button.hide()
             layout.addWidget(button)
@@ -66,6 +68,7 @@ class SummaryBar(QWidget):
     # ------------------------------------------------------------- public API
     def set_data(self, construct: Construct, region: Region | None,
                  reports: list[CloneReport]) -> None:
+        self._title.setToolTip(construct.name)
         self._title.setText(construct.name)
         topology = tr("construct.circular" if construct.circular else "construct.linear")
         self._info.setText(" · ".join((
@@ -79,6 +82,7 @@ class SummaryBar(QWidget):
             button.setVisible(n > 0)
 
     def clear(self) -> None:
+        self._title.setToolTip("")
         self._title.clear()
         self._info.clear()
         for button in self._counters.values():

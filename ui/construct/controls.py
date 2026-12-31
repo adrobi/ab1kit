@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDoubleSpinBox,
     QFrame,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -21,7 +22,9 @@ from PySide6.QtWidgets import (
 
 from chrom_core.clones import Region, VerifyParams
 from i18n import language, tr
-from ui.theme import theme as palette
+from ui import localization as loc
+from ui import status
+from ui.theme import app_icon, theme as palette
 
 
 def dropped_paths(event: QDropEvent | QDragEnterEvent) -> list[Path]:
@@ -34,16 +37,17 @@ class DropZone(QFrame):
     clicked = Signal()
     dropped = Signal(list)       # list[Path]
 
-    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+    def __init__(self, key: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumSize(280, 180)
-        self._prompt = text
         self._done = ""
         self._hover = False
         self._theme = "light"
-        self._label = QLabel(text)
+        self.symbol = QLabel()
+        self.symbol.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._label = loc.bind(QLabel(), key)
         self._label.setWordWrap(True)
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._detail = QLabel()
@@ -52,6 +56,7 @@ class DropZone(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.addStretch(1)
+        layout.addWidget(self.symbol)
         layout.addWidget(self._label)
         layout.addWidget(self._detail)
         self._extra = QVBoxLayout()
@@ -81,13 +86,13 @@ class DropZone(QFrame):
 
     def _restyle(self) -> None:
         colors = palette(self._theme)
-        accent = colors["region"]
-        border = accent if (self._hover or self._done) else colors["dim"]
+        accent = colors["accent"]
+        border = accent if (self._hover or self._done) else colors["edge"]
         self.setStyleSheet(
-            f"DropZone {{ border: 2px dashed {border}; border-radius: 12px;"
-            f" background-color: {colors['panel']}; }}"
+            f"DropZone {{ border: 1px dashed {border}; border-radius: 8px;"
+            f" background-color: {colors['surface']}; }}"
         )
-        self._label.setStyleSheet(f"font-size: 15pt; color: {colors['text']};")
+        self._label.setStyleSheet(f"font-size: 15px; font-weight: 600; color: {colors['text']};")
         self._detail.setStyleSheet(f"color: {accent if self._done else colors['dim']};")
         if not self._detail.text():
             self._detail.setText(tr("workspace.click_to_choose"))
@@ -121,21 +126,29 @@ class EmptyState(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.construct_zone = DropZone(tr("workspace.drop_construct"))
-        self.reads_zone = DropZone(tr("workspace.drop_reads"))
-        self.reads_files = QPushButton(tr("workspace.choose_files"))
+        self.construct_zone = DropZone("workspace.drop_construct")
+        self.reads_zone = DropZone("workspace.drop_reads")
+        self.reads_files = loc.bind(QPushButton(), "workspace.choose_files")
         self.reads_files.setFlat(True)
         self.reads_files.setCursor(Qt.CursorShape.PointingHandCursor)
-        title = QLabel(tr("workspace.empty_title"))
+        logo = QLabel()
+        logo.setPixmap(app_icon().pixmap(46))
+        title = QLabel("ab1kit")
+        brand = QHBoxLayout()
+        brand.setSpacing(10)
+        brand.addStretch()
+        brand.addWidget(logo)
+        brand.addWidget(title)
+        brand.addStretch()
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet("font-size: 18pt; font-weight: 600;")
-        hint = QLabel(tr("workspace.empty_hint"))
+        title.setStyleSheet("font-size: 32px; font-weight: 600;")
+        hint = loc.bind(QLabel(), "nav.start")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setWordWrap(True)
         self._hint = hint
 
         zones = QHBoxLayout()
-        zones.setSpacing(24)
+        zones.setSpacing(16)
         zones.addStretch(1)
         zones.addWidget(self.construct_zone, 3)
         self.reads_zone.add_widget(self.reads_files)
@@ -144,18 +157,31 @@ class EmptyState(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.addStretch(1)
-        layout.addWidget(title)
+        layout.addLayout(brand)
+        layout.addSpacing(6)
         layout.addWidget(hint)
         layout.addSpacing(16)
-        layout.addLayout(zones, 2)
+        layout.addLayout(zones)
+        layout.addSpacing(12)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        self.open_project = QPushButton(tr("menu.project.open").replace("&", ""))
+        self.open_read = loc.bind(QPushButton(), "nav.open")
+        self.open_project.setObjectName("primary")
+        actions.addWidget(self.open_project)
+        actions.addWidget(self.open_read)
+        actions.addStretch()
+        layout.addLayout(actions)
         layout.addStretch(1)
 
     def zones(self) -> list[DropZone]:
         return [self.construct_zone, self.reads_zone]
 
     def set_theme(self, name: str) -> None:
-        for zone in self.zones():
+        for zone, icon in zip(self.zones(), ("dna", "wave")):
+            zone.symbol.setPixmap(status.icon(icon).pixmap(28))
             zone.set_theme(name)
+        self.open_read.setIcon(status.icon("folder-open"))
         self._hint.setStyleSheet(f"color: {palette(name)['dim']};")
 
 
@@ -175,41 +201,47 @@ class ControlsBar(QWidget):
         super().__init__(parent)
         self.start_spin = self._spin(1, 1)
         self.end_spin = self._spin(1, 1)
-        self.whole_button = QPushButton(tr("workspace.whole"))
-        self.whole_button.setToolTip(tr("workspace.whole_tip"))
-        self.circular = QCheckBox(tr("workspace.circular"))
-        self.circular.setToolTip(tr("workspace.circular_tip"))
+        self.whole_button = loc.bind(QPushButton(), "workspace.whole")
+        loc.bind(self.whole_button, "workspace.whole_tip", "toolTip")
+        self.circular = loc.bind(QCheckBox(), "workspace.circular")
+        loc.bind(self.circular, "workspace.circular_tip", "toolTip")
         defaults = VerifyParams()
         self.min_q = self._spin(0, 60, defaults.min_q)
-        self.min_q.setToolTip(tr("workspace.min_q_tip"))
+        loc.bind(self.min_q, "workspace.min_q_tip", "toolTip")
         self.het_ratio = QDoubleSpinBox()
         self.het_ratio.setRange(0.05, 0.95)
         self.het_ratio.setSingleStep(0.05)
         self.het_ratio.setDecimals(2)
-        self.het_ratio.setLocale(QLocale(
-            QLocale.Language.English if language() == "en" else QLocale.Language.Russian))
+        self.update_locale()
         self.het_ratio.setValue(defaults.het_ratio)
         self.het_ratio.setKeyboardTracking(False)
-        self.het_ratio.setToolTip(tr("workspace.het_ratio_tip"))
+        loc.bind(self.het_ratio, "workspace.het_ratio_tip", "toolTip")
         self.mixed_min = self._spin(1, 99, defaults.mixed_min_positions)
-        self.mixed_min.setToolTip(tr("workspace.mixed_min_tip"))
-        self.grouping_button = QPushButton(tr("workspace.grouping"))
-        self.construct_button = QPushButton(tr("workspace.construct_button"))
-        self.reads_button = QPushButton(tr("workspace.add_reads"))
+        loc.bind(self.mixed_min, "workspace.mixed_min_tip", "toolTip")
+        self.grouping_button = loc.bind(QPushButton(), "workspace.grouping")
+        self.construct_button = loc.bind(QPushButton(), "workspace.construct_button")
+        self.reads_button = loc.bind(QPushButton(), "workspace.add_reads")
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 2, 8, 2)
+        wrap = QFormLayout(self)
+        wrap.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        wrap.setContentsMargins(8, 4, 8, 4)
+        layout = QHBoxLayout()
         layout.setSpacing(6)
-        for widget in (QLabel(tr("workspace.region_from")), self.start_spin,
-                       QLabel(tr("workspace.region_to")), self.end_spin, self.whole_button):
+        for widget in (loc.bind(QLabel(), "workspace.region_from"), self.start_spin,
+                       loc.bind(QLabel(), "workspace.region_to"), self.end_spin, self.whole_button):
             layout.addWidget(widget)
         layout.addSpacing(10)
         layout.addWidget(self.circular)
-        layout.addSpacing(10)
-        for text, widget in ((tr("workspace.min_q"), self.min_q),
-                             (tr("workspace.het_ratio"), self.het_ratio),
-                             (tr("workspace.mixed_min"), self.mixed_min)):
-            layout.addWidget(QLabel(text))
+        region = QWidget()
+        layout.setContentsMargins(0, 0, 0, 0)
+        region.setLayout(layout)
+        layout = QHBoxLayout()
+        layout.setSpacing(6)
+        wrap.addRow(region, layout)
+        for key, widget in (("workspace.min_q", self.min_q),
+                             ("workspace.het_ratio", self.het_ratio),
+                             ("workspace.mixed_min", self.mixed_min)):
+            layout.addWidget(loc.bind(QLabel(), key))
             layout.addWidget(widget)
         layout.addStretch(1)
         # data buttons live in their own strip (placed by the workspace next to
@@ -226,6 +258,10 @@ class ControlsBar(QWidget):
         self.circular.toggled.connect(self.circular_toggled)
         for spin in (self.min_q, self.het_ratio, self.mixed_min):
             spin.valueChanged.connect(lambda _v: self.params_changed.emit())
+
+    def update_locale(self) -> None:
+        self.het_ratio.setLocale(QLocale(
+            QLocale.Language.English if language() == "en" else QLocale.Language.Russian))
 
     @staticmethod
     def _spin(lo: int, hi: int, value: int | None = None) -> QSpinBox:

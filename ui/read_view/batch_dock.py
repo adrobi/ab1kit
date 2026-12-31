@@ -22,6 +22,7 @@ from chrom_core import batch, export
 from chrom_core.batch import FileReport
 from chrom_core.config import AppConfig
 from i18n import tr
+from ui import localization as loc
 from ui.tables import configure_table, paint_status, set_full_text_tooltip
 
 STATUS_TEXT = {"ok": "✓", "warn": "⚠", "bad": "✗", "error": "✗"}
@@ -40,15 +41,9 @@ class BatchPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(
-            [
-                tr("batch.col.file"),
-                tr("batch.col.length"),
-                tr("batch.col.meanq"),
-                tr("batch.col.q20"),
-                tr("batch.col.trim"),
-                tr("batch.col.status"),
-            ]
+        loc.headers(self.table,
+            "batch.col.file", "batch.col.length", "batch.col.meanq",
+            "batch.col.q20", "batch.col.trim", "batch.col.status",
         )
         configure_table(self.table, stretch_column=0)
         self.table.setSortingEnabled(True)
@@ -58,12 +53,12 @@ class BatchPanel(QWidget):
         layout.addWidget(self.table)
 
         buttons = QHBoxLayout()
-        self.hide_bad_box = QCheckBox(tr("batch.hide_bad"))
+        self.hide_bad_box = loc.bind(QCheckBox(), "batch.hide_bad")
         self.hide_bad_box.toggled.connect(self._apply_filter)
         buttons.addWidget(self.hide_bad_box)
         buttons.addStretch(1)
-        self.csv_button = QPushButton(tr("batch.csv"))
-        self.export_button = QPushButton(tr("batch.export"))
+        self.csv_button = loc.bind(QPushButton(), "batch.csv")
+        self.export_button = loc.bind(QPushButton(), "batch.export")
         buttons.addWidget(self.csv_button)
         buttons.addWidget(self.export_button)
         layout.addLayout(buttons)
@@ -125,7 +120,8 @@ class BatchDock(QDockWidget):
     message = Signal(str, int)
 
     def __init__(self, config: AppConfig, start_task: Callable, parent: QWidget | None = None) -> None:
-        super().__init__(tr("batch.title"), parent)
+        super().__init__(parent)
+        loc.bind(self, "batch.title", "windowTitle")
         self.config = config
         self._start_task = start_task
         self.reports: list[batch.FileReport] = []

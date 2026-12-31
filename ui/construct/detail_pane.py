@@ -17,6 +17,7 @@ from chrom_core.align import ReadAlignment
 from chrom_core.clones import CloneReport, load_read
 from chrom_core.reference import Construct
 from i18n import tr
+from ui import localization as loc
 from ui import status
 from ui.chrom_view import MAX_ZOOM, MIN_ZOOM, ChromatogramWidget
 from ui.read_view.analysis_dock import reference_overlay
@@ -102,11 +103,12 @@ class DetailPane(QWidget):
         left_layout.addWidget(scroll, 1)
 
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels([
-            tr("detail.col.pos"), tr("detail.col.change"), tr("detail.col.effect"),
-            tr("detail.col.support"), tr("detail.col.status"),
-        ])
-        configure_table(self.table, stretch_column=2)
+        loc.headers(self.table,
+            "detail.col.pos", "detail.col.change", "detail.col.effect",
+            "detail.col.support", "detail.col.status",
+        )
+        configure_table(self.table)
+        self.table.setObjectName("differences")
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -135,6 +137,26 @@ class DetailPane(QWidget):
         for view in self._views:
             view.set_theme(palette(name))
         self._paint_table()
+
+    def retranslate(self) -> None:
+        if self._report is None:
+            return
+        for row, result in zip(self._rows, self._report.reads):
+            label = f"{result.ref.primer} · {result.ref.path.name}"
+            if result.alignment is None:
+                if result.error == "no_alignment":
+                    row.setText(f"{label}: {tr('detail.err.no_alignment')}")
+            elif result.ambiguous and not isinstance(row, QLabel):
+                title = f"{label} ({result.alignment.strand}) — {tr('detail.ambiguous')}"
+                row.caption.setText(title)
+                row.findChild(ChromatogramWidget).setToolTip(title)
+        for row, diff in enumerate(self._report.differences):
+            if diff.effect in EFFECT_CODES:
+                self.table.item(row, 2).setText(tr(f"effect.{diff.effect}"))
+            self.table.item(row, 4).setText(tr(STATUS_KEY[diff.status]))
+            if not diff.in_region:
+                for col in range(self.table.columnCount()):
+                    self.table.item(row, col).setToolTip(tr("matrix.legend.outside"))
 
     def show_clone(self, report: CloneReport, construct: Construct) -> None:
         self._report, self._construct = report, construct
@@ -168,13 +190,15 @@ class DetailPane(QWidget):
             view.setToolTip(title)
             view.installEventFilter(self)
             view.view_changed.connect(lambda v=view: self._view_changed(v))
-            note = QLabel(tr("detail.uncovered"))
+            note = loc.bind(QLabel(), "detail.uncovered")
             note.hide()
             container = QWidget()
             box = QVBoxLayout(container)
             box.setContentsMargins(0, 0, 0, 0)
             box.setSpacing(0)
-            box.addWidget(QLabel(title))
+            caption = QLabel(title)
+            container.caption = caption
+            box.addWidget(caption)
             box.addWidget(note)
             box.addWidget(view)
             self._paths[view] = result.ref.path

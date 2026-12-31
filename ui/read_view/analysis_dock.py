@@ -8,7 +8,8 @@ from PySide6.QtWidgets import QDockWidget, QTableWidget, QTableWidgetItem, QWidg
 from chrom_core.align import ReadAlignment
 from chrom_core.seqops import reverse_complement
 from i18n import tr
-from ui.tables import configure_table, paint_status, set_full_text_tooltip
+from ui import localization as loc
+from ui.tables import TRANSLATION_ROLE, configure_table, paint_status, set_full_text_tooltip
 
 
 def reference_overlay(
@@ -41,19 +42,13 @@ DIFF_VERDICT_STATUS = {"homozygous": "ok", "heterozygous": "mixed", "low_quality
 
 class DiffDock(QDockWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(tr("analysis.diffs.title"), parent)
+        super().__init__(parent)
+        loc.bind(self, "analysis.diffs.title", "windowTitle")
         self.diff_table = QTableWidget(0, 8)
-        self.diff_table.setHorizontalHeaderLabels(
-            [
-                tr("analysis.col.pos"),
-                tr("analysis.col.kind"),
-                tr("analysis.col.ref"),
-                tr("analysis.col.read"),
-                tr("analysis.col.readpos"),
-                tr("snp.col.verdict"),
-                tr("snp.col.q"),
-                tr("snp.col.ratio"),
-            ]
+        loc.headers(self.diff_table,
+            "analysis.col.pos", "analysis.col.kind", "analysis.col.ref",
+            "analysis.col.read", "analysis.col.readpos", "snp.col.verdict",
+            "snp.col.q", "snp.col.ratio",
         )
         configure_table(self.diff_table)
         self.diff_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -62,14 +57,14 @@ class DiffDock(QDockWidget):
 
     def fill(self, alignment: ReadAlignment | None, snp_calls: list, read_length: int) -> None:
         kind_labels = {
-            "substitution": tr("analysis.kind.substitution"),
-            "deletion": tr("analysis.kind.deletion"),
-            "insertion": tr("analysis.kind.insertion"),
+            "substitution": "analysis.kind.substitution",
+            "deletion": "analysis.kind.deletion",
+            "insertion": "analysis.kind.insertion",
         }
         verdict_labels = {
-            "homozygous": tr("snp.homozygous"),
-            "heterozygous": tr("snp.heterozygous"),
-            "low_quality": tr("snp.low_quality"),
+            "homozygous": "snp.homozygous",
+            "heterozygous": "snp.heterozygous",
+            "low_quality": "snp.low_quality",
         }
         calls_by_ref = {c.ref_pos: c for c in snp_calls}
         diffs = alignment.differences if alignment else []
@@ -77,14 +72,18 @@ class DiffDock(QDockWidget):
         self.diff_table.setRowCount(len(diffs))
         for row, diff in enumerate(diffs):
             call = calls_by_ref.get(diff.ref_pos)
+            labels = {}
+            if diff.kind in kind_labels:
+                labels[1] = (kind_labels[diff.kind], {}, "")
             verdict = ""
             if call is not None:
-                verdict = verdict_labels.get(call.kind, call.kind)
-                if call.kind == "heterozygous":
-                    verdict += f" ({call.iupac})"
+                verdict = call.kind
+                if call.kind in verdict_labels:
+                    suffix = f" ({call.iupac})" if call.kind == "heterozygous" else ""
+                    labels[5] = (verdict_labels[call.kind], {}, suffix)
             values = [
                 diff.ref_pos + 1,
-                kind_labels.get(diff.kind, diff.kind),
+                diff.kind,
                 diff.ref_base,
                 diff.read_base,
                 (call.read_pos + 1 if call is not None
@@ -96,6 +95,10 @@ class DiffDock(QDockWidget):
             ]
             for col, value in enumerate(values):
                 item = QTableWidgetItem()
+                if col in labels:
+                    key, args, suffix = labels[col]
+                    value = tr(key, **args) + suffix
+                    item.setData(TRANSLATION_ROLE, labels[col])
                 item.setData(Qt.ItemDataRole.DisplayRole, value)
                 set_full_text_tooltip(item)
                 if call is not None and col == 5:
